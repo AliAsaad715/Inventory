@@ -68,8 +68,8 @@ func TestWatchDatabaseFollowsTheDatabase(t *testing.T) {
 		cancel()
 		<-done // the watcher ends with its context
 
-		down := logs.entries(t, "database unreachable; health is NOT_SERVING")
-		up := logs.entries(t, "database reachable; health is SERVING")
+		down := logs.entries(t, "WarehouseDatabaseUnavailable")
+		up := logs.entries(t, "WarehouseDatabaseReady")
 		if len(down) != 2 || len(up) != 1 {
 			t.Errorf("logged %d outages and %d recoveries, want one line per change: 2 and 1", len(down), len(up))
 		}

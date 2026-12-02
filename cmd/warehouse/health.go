@@ -51,9 +51,9 @@ func watchDatabase(ctx context.Context, db pinger, hs *health.Server, interval t
 		}
 		if next != current {
 			if err != nil {
-				log.Warn("database unreachable; health is NOT_SERVING", "error", err)
+				log.Warn("WarehouseDatabaseUnavailable", "error_code", "Unavailable")
 			} else {
-				log.Info("database reachable; health is SERVING")
+				log.Info("WarehouseDatabaseReady", "outcome", "success")
 			}
 			setHealth(hs, next)
 			current = next

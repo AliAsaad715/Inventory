@@ -40,6 +40,27 @@ docker compose down
 PostgreSQL 17 data, which 18 can't start on: remove it once with `docker compose down -v`, and the next start
 runs the schema and seed again.
 
+## Correlation and JSON logs (R6-05)
+
+Send `x-correlation-id` as gRPC metadata to follow GetStock, Reserve and Release across Shop and Inventory.
+Exactly one nonzero 32-character hex ID is accepted and normalized to lowercase. Missing, invalid or repeated
+metadata produces a fresh ID for that RPC without rejecting legacy callers. Health checks carry no business ID.
+
+The unary interceptor puts the ID in the request context before logging, recovery and demo delay run. JSON
+events contain UTC `timestamp`, `level`, `service: inventory`, the hostname as `instance`, `event`, `outcome`
+and `correlation_id`. Startup/health/shutdown logs outside business calls have a null ID.
+`InventoryReserved` means the reservation succeeded; `InventoryReservationRejected` means `reserved=false`
+even when the gRPC code is `OK`; `InventoryCallFailed` records RPC errors, including deadlines and cancellation.
+
+The output handler permits only known RPC methods/codes, valid UUID order/product IDs and safe numeric timings.
+It does not render arbitrary messages, raw errors, metadata, panic values, stacks or groups. Storage-error logs
+keep the request ID. `INVENTORY_LOG_LEVEL` retains its existing filtering behavior.
+
+Run `go test ./cmd/warehouse ./internal/observability` for real TCP metadata, fallback, cancellation, panic,
+20 overlapping calls and JSON privacy tests. Run `go test ./...`, `go test -race -count=1 ./...` and `go vet ./...`
+for the complete suite; PostgreSQL cases require Docker. Shop's R6-05 Compose proof additionally exercises the
+actual .NET-to-Go path for HTTP 201, 409 and 504.
+
 ## Warehouse tests (R2-05)
 
 With Docker running, Go 1.27.3 and a C compiler available for the race detector,

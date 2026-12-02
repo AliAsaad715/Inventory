@@ -20,7 +20,7 @@ import (
 // as NOT_SERVING; watchDatabase turns it SERVING once the database answers.
 func newServer(log *slog.Logger, inv inventoryv1.InventoryServiceServer, delay time.Duration) (*grpc.Server, *health.Server) {
 	// The first runs outermost, so the log line also records a call that panicked
-	interceptors := []grpc.UnaryServerInterceptor{logCalls(log), recoverPanics(log)}
+	interceptors := []grpc.UnaryServerInterceptor{correlateCalls(), logCalls(log), recoverPanics(log)}
 	if delay > 0 {
 		// Innermost, so the log line records the wait and the caller giving up during it
 		interceptors = append(interceptors, delayCalls(delay))
@@ -56,7 +56,7 @@ func serve(ctx context.Context, srv *grpc.Server, hs *health.Server, lis net.Lis
 	}
 
 	start := time.Now()
-	log.Info("shutting down", "grace", grace.String())
+	log.Info("WarehouseStopping", "grace_ms", grace.Milliseconds())
 	hs.Shutdown() // NOT_SERVING from here on, whatever the database watcher reports
 
 	drained := make(chan struct{})
@@ -67,10 +67,10 @@ func serve(ctx context.Context, srv *grpc.Server, hs *health.Server, lis net.Lis
 	select {
 	case <-drained:
 	case <-time.After(grace):
-		log.Warn("calls still running after the grace period; cancelling them", "grace", grace.String())
+		log.Warn("WarehouseStopping", "grace_ms", grace.Milliseconds())
 		srv.Stop()
 		<-drained // returns once the cancelled handlers have
 	}
-	log.Info("stopped", "took_ms", milliseconds(time.Since(start)))
+	log.Info("WarehouseStopped", "duration_ms", milliseconds(time.Since(start)))
 	return nil
 }
