@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	inventoryv1 "github.com/AliAsaad715/Shop/warehouse/gen/inventory/v1"
@@ -44,6 +45,7 @@ func TestDelayPastTheDeadlineNeverReachesTheHandler(t *testing.T) {
 	const orderID = "7c1d9a52-3e4f-4b6a-9d8c-2f1e0a9b8c7d"
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
+	ctx = metadata.AppendToOutgoingContext(ctx, "x-correlation-id", "ba872bed4e2a4fe7a2fc0684b40f7cdb")
 	_, err := client.Reserve(ctx, &inventoryv1.ReserveRequest{OrderId: orderID})
 	if status.Code(err) != codes.DeadlineExceeded {
 		t.Fatalf("Reserve = %v, want DEADLINE_EXCEEDED", err)
@@ -52,7 +54,7 @@ func TestDelayPastTheDeadlineNeverReachesTheHandler(t *testing.T) {
 	// The server writes its log line once the call is over, handler or not
 	var calls []map[string]any
 	for deadline := time.Now().Add(2 * time.Second); len(calls) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		calls = logs.entries(t, "grpc call")
+		calls = logs.entries(t, "InventoryCallFailed")
 	}
 	if len(calls) != 1 {
 		t.Fatalf("logged %d calls, want 1", len(calls))
@@ -64,6 +66,9 @@ func TestDelayPastTheDeadlineNeverReachesTheHandler(t *testing.T) {
 	}
 	if n := inv.reserves.Load(); n != 0 {
 		t.Errorf("Reserve reached its handler %d times; a call that timed out while delayed must change no stock", n)
+	}
+	if calls[0]["correlation_id"] != "ba872bed4e2a4fe7a2fc0684b40f7cdb" {
+		t.Error("deadline lost the caller's ID")
 	}
 }
 

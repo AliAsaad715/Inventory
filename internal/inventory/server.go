@@ -105,9 +105,9 @@ func rpcError(ctx context.Context, operation string, err error) error {
 			databaseError.Code == "57P01" || databaseError.Code == "57P02" || databaseError.Code == "57P03"
 	}
 	if unavailable {
-		slog.WarnContext(ctx, "inventory database unavailable", "operation", operation, "error", err)
+		slog.WarnContext(ctx, "InventoryDatabaseUnavailable", "method", "/inventory.v1.InventoryService/"+operation, "error_code", "Unavailable")
 		return status.Error(codes.Unavailable, "inventory database unavailable")
 	}
-	slog.ErrorContext(ctx, "inventory operation failed", "operation", operation, "error", err)
+	slog.ErrorContext(ctx, "InventoryOperationFailed", "method", "/inventory.v1.InventoryService/"+operation, "error_code", "Internal")
 	return status.Error(codes.Internal, "internal inventory error")
 }

@@ -20,6 +20,7 @@ import (
 
 	inventoryv1 "github.com/AliAsaad715/Shop/warehouse/gen/inventory/v1"
 	"github.com/AliAsaad715/Shop/warehouse/internal/inventory"
+	"github.com/AliAsaad715/Shop/warehouse/internal/observability"
 )
 
 func TestInvalidReserveLogsTheOrder(t *testing.T) {
@@ -33,12 +34,12 @@ func TestInvalidReserveLogsTheOrder(t *testing.T) {
 		t.Fatalf("Reserve = %v, want INVALID_ARGUMENT for empty items", err)
 	}
 
-	calls := logs.entries(t, "grpc call")
+	calls := logs.entries(t, "InventoryCallFailed")
 	if len(calls) != 1 {
 		t.Fatalf("logged %d calls, want 1", len(calls))
 	}
 	for key, want := range map[string]any{
-		"level":    "INFO",
+		"level":    "Information",
 		"method":   inventoryv1.InventoryService_Reserve_FullMethodName,
 		"code":     "InvalidArgument",
 		"order_id": orderID,
@@ -53,7 +54,8 @@ func TestPanicFailsOnlyThatCall(t *testing.T) {
 	addr, _, logs := startServer(t, panickingInventory{})
 	conn := dial(t, addr)
 
-	_, err := inventoryv1.NewInventoryServiceClient(conn).GetStock(t.Context(), &inventoryv1.GetStockRequest{ProductId: "p-1"})
+	const productID = "3f8e2a64-9b1c-4c2e-8f7d-5a6b7c8d9e0f"
+	_, err := inventoryv1.NewInventoryServiceClient(conn).GetStock(t.Context(), &inventoryv1.GetStockRequest{ProductId: productID})
 	if status.Code(err) != codes.Internal {
 		t.Fatalf("GetStock = %v, want INTERNAL", err)
 	}
@@ -61,15 +63,21 @@ func TestPanicFailsOnlyThatCall(t *testing.T) {
 		t.Fatalf("the server stopped answering after the panic: %v", err)
 	}
 
-	panics := logs.entries(t, "handler panicked")
+	panics := logs.entries(t, "InventoryHandlerPanicked")
 	if len(panics) != 1 {
 		t.Fatalf("logged %d panics, want 1", len(panics))
 	}
-	if stack, _ := panics[0]["stack"].(string); !strings.Contains(stack, "GetStock") {
-		t.Errorf("the panic line has no stack through GetStock: %v", panics[0])
+	if panics[0]["error_code"] != "HandlerPanic" || panics[0]["stack"] != nil || panics[0]["panic"] != nil {
+		t.Errorf("want a safe panic code without raw details: %v", panics[0])
 	}
-	if calls := logs.entries(t, "grpc call"); len(calls) == 0 || calls[0]["code"] != "Internal" || calls[0]["product_id"] != "p-1" {
+	if calls := logs.entries(t, "InventoryCallFailed"); len(calls) == 0 || calls[0]["code"] != "Internal" || calls[0]["product_id"] != productID {
 		t.Errorf("want the call logged as Internal with its product_id, got %v", calls)
+	}
+	if panics[0]["correlation_id"] == nil || panics[0]["correlation_id"] != logs.entries(t, "InventoryCallFailed")[0]["correlation_id"] {
+		t.Error("panic and completion must retain the same request context")
+	}
+	if strings.Contains(logs.text(), "panic-secret-marker") {
+		t.Error("panic content leaked")
 	}
 }
 
@@ -138,7 +146,7 @@ type panickingInventory struct {
 }
 
 func (panickingInventory) GetStock(context.Context, *inventoryv1.GetStockRequest) (*inventoryv1.GetStockResponse, error) {
-	panic("boom")
+	panic("panic-secret-marker")
 }
 
 // slowInventory's Reserve takes delay to answer, or gives up when its context ends.
@@ -227,7 +235,7 @@ func discardLogger() *slog.Logger {
 // captureLogs returns a JSON logger at debug level and the buffer it writes to.
 func captureLogs() (*logBuffer, *slog.Logger) {
 	logs := &logBuffer{}
-	return logs, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return logs, slog.New(observability.NewHandler(logs, "inventory-test", slog.LevelDebug))
 }
 
 // logBuffer collects JSON log lines; the mutex lets a test read while the server writes.
@@ -242,8 +250,14 @@ func (b *logBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
-// entries decodes the lines whose msg is msg.
-func (b *logBuffer) entries(t *testing.T, msg string) []map[string]any {
+func (b *logBuffer) text() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// entries decodes the lines with this stable event name.
+func (b *logBuffer) entries(t *testing.T, event string) []map[string]any {
 	t.Helper()
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -254,7 +268,7 @@ func (b *logBuffer) entries(t *testing.T, msg string) []map[string]any {
 		if err := json.Unmarshal(line, &entry); err != nil {
 			t.Fatalf("log line %q isn't JSON: %v", line, err)
 		}
-		if entry["msg"] == msg {
+		if entry["event"] == event {
 			found = append(found, entry)
 		}
 	}
